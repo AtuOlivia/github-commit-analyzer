@@ -1,0 +1,360 @@
+---
+title: "Problem Set 1"
+format: pdf
+---
+
+# Problem 1
+
+Main memory (RAM) is a relatively large but limited, fast, and volatile storage used for temporary data while programs run. Its contents are lost when the power is off. In contrast, disk (external storage such as hard drives or SSDs) is much larger and non-volatile, preserving data permanently but with much slower access speeds.
+
+In data analysis, disk space shortages often occur when storing massive raw datasets or repeatedly generating large analysis outputs (such as high-resolution visualization figures or full data reports) without timely cleanup. Memory shortages, on the other hand, usually arise when loading datasets that exceed the available RAM, when numerous temporary variables accumulate during computation without being released, or when running complex models (such as deep learning models with large numbers of parameters) that consume excessive memory resources.
+
+# Problem 2
+## (a)
+
+We want to generate a NumPy array `x` with 20 columns and enough rows so that the total size is about 16 MB. Since each number in a NumPy float64 array takes 8 bytes, we can calculate the required number of rows as:
+
+```{python}
+import numpy as np
+
+# Calculate the number of rows needed
+rows = 16 * 1024 * 1024 //(20 * 8)
+rows
+```
+
+```{python}
+## Generate the array x with shape (rows, 20)
+x = np.random.randn(rows, 20)
+x.shape
+```
+
+## (b)
+
+
+```{python}
+import os
+import pandas as pd
+x = x.round(decimals = 12)
+
+pd.DataFrame(x).to_csv('x.csv', header = False, index = False)
+print(f"{str(os.path.getsize('x.csv')/1e6)} MB")
+
+pd.DataFrame(x).to_pickle('x.pkl', compression = None) 
+print(f"{str(os.path.getsize('x.pkl')/1e6)} MB")
+
+
+```
+
+**Why is `x.pkl` $\approx$ 16 MB?**  
+Pickle stores the array in binary format. Our array has about 104,857 x 20=2,097,140 values, each stored as a `float64`. A `float64` always uses 8 bytes (64 bits). Therefore, the expected size is:
+
+2,097,140 × 8 bytes = 16,777,120 bytes $\approx$ 16.0 MB  
+
+
+**Why is `x.csv` larger?**  
+CSV is a plain-text format, so each number is written as characters instead of binary. Each character generally takes **1 byte** (in ASCII/UTF-8 for digits, decimal point, sign, and separators). To estimate the size, we consider the following:
+
+- **Sign character**: By the symmetry of the Standard Normal Distribution, 
+$$
+P(X < 0) = 0.5, \quad P(X \geq 0) = 0.5
+$$
+so about half the numbers are negative, so on average each number contributes 0.5 characters for a leading “-”.
+
+- **Integer part**: 
+Because of the standard normal distribution, about 99.7% of the data falls within the interval [-3, 3]:
+
+$$
+P(-3 \leq Z \leq 3) \approx 0.997
+$$
+
+The probability of observing $|Z| \geq 10$ is essentially zero. Therefore, we can reasonably assume that the integer part of most values has only one digit(0–9).
+
+- **Decimal point and decimals**: Because we rounded to 12 places (`round(decimals=12)`), each value always includes one decimal point plus exactly 12 digits after it. This contributes 13 characters in total, regardless of the number’s magnitude.
+
+- **Separators**: In each row of the CSV, there are 20 numbers. They are separated by 19 commas and terminated by one newline character `\n`.  
+On average, the separator overhead per number is:
+
+$$
+\frac{19 + 1}{20} = 1 \ \text{character per value}
+$$
+
+On Windows systems, the newline uses two characters `\r\n`. In that case, the average becomes:
+
+$$
+\frac{19 + 2}{20} \approx 1.05 \ \text{characters per value}
+$$
+
+
+Adding these together gives an expected average of:
+0.5 (sign) + 1 (integer) + 1 (decimal point) + 12 (decimal digits) + 1 (separator) $\approx$ **15.5 characters per value**  
+
+Since each character is 1 byte, this means 15.5 bytes per value. With 2,097,140 values, the expected file size is:
+
+2,097,140 × 15.5 $\approx$ 32.5 MB  
+
+The observed CSV size is 30.78 MB, which is close. The difference comes from details of `pandas.to_csv`: it may suppress some trailing zeros after rounding, and the last line may not end with a newline. Both effects slightly reduce the file size.
+
+
+**If we rounded to four decimals, would CSV be smaller than pickle?**  
+With only four decimals, the decimal portion is shorter:
+
+- 0.5 (sign) + 1 (integer) + 1 (decimal point) + 4 (decimal digits) + 1 (separator) $\approx$ **7.5 characters per value**
+
+This yields:
+2,097,140 × 7.5 $\approx$ 15.7 MB  
+
+This is **smaller** than the 16 MB binary pickle file. 
+
+## (c)
+When we wrote 20 values per row, each row had 19 commas and one newline (on Unix with `\n`), i.e., 20 separator characters for 20 values, which averages to **1 byte of separator per value**. 
+
+If we switch to one value per row, we remove commas but add one newline per value, so each value still carries **~1 byte of separator**. Since the sign, integer digit, decimal point, and decimal digits are unchanged, the overall file size stays almost the same. 
+
+## (d)
+
+```{python}
+import pandas as pd
+import numpy as np
+import time
+from pathlib import Path
+
+def run_trials(read_func, n_trials=10):
+    times = []
+    for _ in range(n_trials):
+        start = time.perf_counter()
+        _ = read_func()
+        end = time.perf_counter()
+        times.append(end - start)
+    return np.mean(times)
+
+# file path
+csv_file = Path("x.csv")
+pkl_file = Path("x.pkl")
+
+# Define the read function
+read_csv_file = lambda: pd.read_csv(csv_file, header=None, dtype=np.float64)
+read_pkl_file = lambda: pd.read_pickle(pkl_file)
+
+# Run 10 times and take the average
+csv_avg = run_trials(read_csv_file, n_trials=10)
+pkl_avg = run_trials(read_pkl_file, n_trials=10)
+
+speedup = csv_avg / pkl_avg
+
+print(f"Average CSV read time   : {csv_avg:.4f} s")
+print(f"Average Pickle read time: {pkl_avg:.4f} s")
+print(f"Pickle is about {speedup:.1f}× faster than CSV.")
+```
+
+After timing both `pandas.read_csv` and `pandas.read_pickle` several times, I found that the pickle file consistently loads much faster than the CSV file. On my machine, the CSV reads took about a tenth of a second on average, while the pickle reads were only a few milliseconds. This means that pickle was often tens of times faster, and sometimes close to a hundred times faster.  
+
+The reason is that `read_pickle` simply deserializes binary data, which avoids text parsing and benefits from the smaller file size (16 MB vs. 31 MB). By contrast, `read_csv` must parse text, split fields, and convert strings to floats, which dominates its runtime. 
+
+## (e)
+
+
+```{python}
+import pandas as pd
+import time
+
+# 1.Define the block size
+chunksize = 10000  
+
+# 2. Create a block reader
+chunk_reader = pd.read_csv("x.csv", header=None, chunksize=chunksize)
+
+# 3. record the runtime for loading the first 10,000 rows
+t0 = time.perf_counter()
+df_chunk = next(chunk_reader) 
+t1 = time.perf_counter()
+
+# 4. print the results
+print(f"Reading first 10,000 rows took {t1 - t0:.4f} seconds")
+print("Shape of chunk:", df_chunk.shape)
+```
+
+
+## (f)
+
+```{python}
+import pandas as pd
+import time
+
+# Size of the data chunk to read (same for all experiments)
+chunk_size = 10000  
+# Number of rows to skip for the middle chunk
+middle_skip = 50000  
+
+def read_start_chunk():
+    """Read a chunk of data from the start of the file"""
+    return pd.read_csv("x.csv", header=None, nrows=chunk_size)
+
+def read_middle_chunk():
+    """Read a chunk of data from the middle of the file"""
+    return pd.read_csv("x.csv", header=None,
+                       skiprows=middle_skip, nrows=chunk_size)
+
+def read_first60k():
+    """Read the first 60,000 rows (for comparison with middle chunk)"""
+    return pd.read_csv("x.csv", header=None,
+                       nrows=middle_skip + chunk_size)
+
+# Measure time for start chunk
+t0 = time.perf_counter()
+read_start_chunk()
+time_start = time.perf_counter() - t0
+
+# Measure time for middle chunk
+t0 = time.perf_counter()
+read_middle_chunk()
+time_middle = time.perf_counter() - t0
+
+# Measure time for first 60,000 rows
+t0 = time.perf_counter()
+read_first60k()
+time_first60k = time.perf_counter() - t0
+
+# Print results
+print(f"Time to read {chunk_size} rows from start    : {time_start:.4f} seconds")
+print(f"Time to read {chunk_size} rows from middle   : {time_middle:.4f} seconds")
+print(f"Time to read first {middle_skip + chunk_size} rows : {time_first60k:.4f} seconds")
+print(f"Middle vs Start    : {time_middle / time_start:.2f}× slower")
+print(f"Middle vs First60k : {time_middle / time_first60k:.2f}×")
+```
+
+Reading a 10k-row chunk from the middle (via `skiprows`) is slower than reading the first 10k rows because pandas still has to scan through the skipped rows. However, it is faster than reading the first 60k rows, since most of the skipped lines are discarded rather than parsed into the DataFrame. This confirms that CSV does not support efficient random access, and `skiprows` implies a linear scan up to the target region.
+
+# Problem 3
+
+I applied several good programming practices from Unit 4 to my Problem 4 solution. First, I used `ruff` to check and format my `github_analytics.py` module, which caught some formatting issues and made my code more consistent. I also broke up long lines (like the `plt.bar()` call with multiple parameters) to make the code easier to read.
+
+For code organization, I tried to use clear function names and added comments where the logic was complex, especially for the rate limiting part. I also used `.get()` methods instead of direct dictionary access to avoid errors when the API response might be missing some fields.
+
+One thing I found helpful was organizing my imports at the top and keeping functions focused on one task each. 
+
+I think the Unit 4 guidelines were pretty useful overall, though I'm still getting used to some of the formatting rules. The emphasis on consistent style definitely made my code look more professional.
+
+# Problem 4
+
+## (a). GitHub Commits API for NumPy Repository
+
+We'll use the GitHub analyzer module to fetch commit data from the NumPy repository.
+
+```{python}
+# Import the module
+import github_analytics
+
+# Get NumPy commits using the module function
+commits_df = github_analytics.get_github_commits('numpy', 'numpy')
+print(f"Got {len(commits_df)} commits")
+commits_df.head()
+```
+
+```{python}
+# Save data to pickle file
+import pickle
+
+with open('numpy_commits.pkl', 'wb') as f:
+    pickle.dump(commits_df, f)
+
+print(f"Saved {len(commits_df)} commits to file")
+```
+
+```{python}
+# Show function code using inspect.getsource()
+import inspect
+print("Source code for get_github_commits function:")
+print("=" * 50)
+print(inspect.getsource(github_analytics.get_github_commits))
+```
+
+## (b). draw histogram
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Count how many commits each author made
+author_counts = commits_df['author'].value_counts()
+
+# Create bar chart with user names on x-axis
+plt.figure(figsize=(12, 8))
+bars = plt.bar(range(len(author_counts)), author_counts.values, 
+               color='skyblue', alpha=0.7, 
+               edgecolor='black', linewidth=0.5)
+
+# Set x-axis labels to author names
+plt.xticks(range(len(author_counts)), author_counts.index, rotation=45, ha='right')
+plt.xlabel('Authors')
+plt.ylabel('Number of Commits')
+plt.title('Commits per Author in NumPy Repository')
+plt.grid(True, alpha=0.3, axis='y')
+
+# Add value labels on top of bars
+for i, bar in enumerate(bars):
+    height = bar.get_height()
+    plt.text(bar.get_x() + bar.get_width()/2., height + 0.1,
+             f'{int(height)}', ha='center', va='bottom', fontsize=8)
+
+plt.tight_layout()
+plt.show()
+
+# Print some numbers
+print(f"Total authors: {len(author_counts)}")
+```
+
+## (c). Find most active committer and get user info
+```{python}
+# Use the module function to find most active user
+print("Testing with verbose=True:")
+user_info = github_analytics.get_most_active_user(commits_df, verbose=True)
+
+print("\nTesting with verbose=False:")
+user_info2 = github_analytics.get_most_active_user(commits_df, verbose=False)
+```
+
+```{python}
+# Show function code using inspect.getsource()
+import inspect
+print("Source code for get_most_active_user function:")
+print("=" * 50)
+print(inspect.getsource(github_analytics.get_most_active_user))
+```
+
+## (d). Create Python module
+
+```{python}
+# Test with another repository (pandas)
+print("Testing with pandas:")
+result = github_analytics.analyze_repository('pandas-dev', 'pandas', plot=False, verbose=True)
+print(f"Total commits: {result['total_commits']}")
+print(f"Total authors: {result['total_authors']}")
+```
+
+## (e). Create requirements file
+
+```{python}
+# Check what packages we're using
+import sys
+print("Python version:", sys.version)
+
+# Check package versions
+import requests
+import pandas as pd
+import matplotlib
+import numpy as np
+
+print(f"requests: {requests.__version__}")
+print(f"pandas: {pd.__version__}")
+print(f"matplotlib: {matplotlib.__version__}")
+print(f"numpy: {np.__version__}")
+```
+
+```{python}
+# Show the requirements.txt file
+with open('requirements.txt', 'r') as f:
+    print("Contents of requirements.txt:")
+    print(f.read())
+```
+
+
